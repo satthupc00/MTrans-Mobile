@@ -18,7 +18,8 @@ data class OcrResult(val blocks: List<OcrBlock>, val lang: Lang)
 /** On-device text recognition (Latin + Chinese) and language detection. */
 object Ocr {
     private val latin by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
-    private val chinese by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
+    /** Reads Chinese and Latin text; also used for live camera frames. */
+    val chinese by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
     private val langId by lazy { LanguageIdentification.getClient() }
 
     private fun cjkRatio(s: String): Float {
@@ -53,6 +54,15 @@ object Ocr {
             }
         }
         OcrResult(blocks, lang)
+    }
+
+    private val VI_CHARS = Regex("[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]", RegexOption.IGNORE_CASE)
+
+    /** Instant guess for live frames: Chinese characters, Vietnamese letters, otherwise English. */
+    fun quickLang(text: String): Lang = when {
+        cjkRatio(text) > 0.2f -> Lang.ZH
+        VI_CHARS.containsMatchIn(text) -> Lang.VI
+        else -> Lang.EN
     }
 
     suspend fun detect(text: String): Lang? {

@@ -39,6 +39,10 @@ class Prefs(context: Context) {
         get() = plain.getBoolean("overlay", false)
         set(v) = plain.edit().putBoolean("overlay", v).apply()
 
+    var liveMode: Boolean
+        get() = plain.getBoolean("live", false)
+        set(v) = plain.edit().putBoolean("live", v).apply()
+
     var apiKey: String
         get() = secret?.getString("key", "") ?: ""
         set(v) {

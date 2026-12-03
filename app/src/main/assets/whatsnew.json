@@ -1,13 +1,13 @@
 {
-  "version": "1.0.2",
-  "date": "2026-11-10",
-  "new": [],
-  "improved": [
-    "Khi cập nhật, hiện phần trăm tải và thanh tiến độ",
-    "File cài nhẹ còn khoảng một nửa, cập nhật nhanh hơn"
+  "version": "1.1.0",
+  "date": "2026-12-03",
+  "new": [
+    "Chế độ Trực tiếp: rà camera tới chữ, bản dịch hiện đè lên đúng chỗ chữ gốc ngay trên khung ngắm",
+    "Bấm nút đỏ khi đang Trực tiếp để dừng hình, xem kỹ và dùng nút \"Dịch với Claude\""
   ],
-  "fixed": [
-    "Bấm Cập nhật không còn trông như không có gì xảy ra",
-    "Chữ gợi ý trong ô API key không bị xuống dòng"
-  ]
+  "improved": [
+    "Đã tải gói offline thì chế độ Trực tiếp dịch ngay trên máy, nhanh và không tốn mạng",
+    "Chữ đã dịch được nhớ lại, rà qua rà lại không phải dịch lại"
+  ],
+  "fixed": []
 }

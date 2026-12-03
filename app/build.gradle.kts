@@ -12,8 +12,8 @@ android {
         applicationId = "com.mondiro.mtransmobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.1.0"
         // Z Fold 7 and all recent phones are 64-bit ARM: ship only that to halve the APK size.
         ndk {
             abiFilters += listOf("arm64-v8a")

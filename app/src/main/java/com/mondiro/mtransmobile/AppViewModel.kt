@@ -25,6 +25,9 @@ enum class Engine(val label: String) { GOOGLE("Google"), OFFLINE("Offline"), CLA
 
 enum class PackState { READY, DOWNLOADING, MISSING }
 
+/** A text block seen in the live camera frame (frame coordinates, already rotated upright). */
+data class LiveBlock(val box: Rect, val text: String, val translated: String?)
+
 data class CamItem(val original: String, val box: Rect?, val translated: String? = null, val failed: Boolean = false)
 
 /** All app state lives here so folding/unfolding the phone keeps it. */
@@ -89,6 +92,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var showAll by mutableStateOf(false)
         private set
     private var pickJob: Job? = null
+
+    // ---------- live camera ----------
+    var liveMode by mutableStateOf(prefs.liveMode)
+        private set
+    var liveBlocks by mutableStateOf<List<LiveBlock>>(emptyList())
+        private set
+    /** Size of the analysed frame (upright), to map boxes onto the preview. */
+    var liveFrame by mutableStateOf(android.util.Size(0, 0))
+        private set
+    var liveEngine by mutableStateOf<Engine?>(null)
+        private set
+    var liveSource by mutableStateOf<Lang?>(null)
+        private set
+    private val liveCache = object : LinkedHashMap<String, String>(256, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 600
+    }
+    private val liveInFlight = mutableSetOf<String>()
+    /** A block's text must be read the same in 2 frames in a row before it is translated (OCR jitters). */
+    private var lastFrameTexts = emptySet<String>()
+    private val liveGate = Semaphore(3)
 
     // ---------- settings ----------
     var alwaysOffline by mutableStateOf(prefs.alwaysOffline)
@@ -337,6 +360,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         jobs.forEach { it.join() }
         camBusy = false
+    }
+
+    // ---------- live camera ----------
+
+    fun setLive(on: Boolean) {
+        liveMode = on
+        prefs.liveMode = on
+        if (!on) liveBlocks = emptyList()
+    }
+
+    private fun liveKey(text: String) = text.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    /** Called for every analysed camera frame with the blocks found in it. */
+    fun onLiveFrame(blocks: List<OcrBlock>, width: Int, height: Int) {
+        liveFrame = android.util.Size(width, height)
+        val keys = blocks.map { liveKey(it.text) }
+        liveBlocks = blocks.mapIndexed { i, b -> LiveBlock(b.box, b.text, synchronized(liveCache) { liveCache[keys[i]] }) }
+        if (blocks.isNotEmpty()) liveSource = Ocr.quickLang(blocks.joinToString(" ") { it.text })
+        val stable = keys.toSet().intersect(lastFrameTexts)
+        lastFrameTexts = keys.toSet()
+        blocks.forEachIndexed { i, b ->
+            val k = keys[i]
+            if (k !in stable || k.length < 2) return@forEachIndexed
+            if (synchronized(liveCache) { liveCache.containsKey(k) }) return@forEachIndexed
+            if (!liveInFlight.add(k)) return@forEachIndexed
+            viewModelScope.launch {
+                try {
+                    liveGate.withPermit {
+                        val src = Ocr.quickLang(b.text)
+                        val dst = Lang.defaultTarget(src)
+                        val (t, e) = liveTranslate(b.text, src, dst)
+                        synchronized(liveCache) { liveCache[k] = t }
+                        liveEngine = e
+                        // Show it right away on the current frame too.
+                        liveBlocks = liveBlocks.map { lb -> if (liveKey(lb.text) == k) lb.copy(translated = t) else lb }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // try again when the text is seen again
+                } finally {
+                    liveInFlight.remove(k)
+                }
+            }
+        }
+    }
+
+    /** Offline first when the packs are there (instant, no request limits), otherwise Google / offline. */
+    private suspend fun liveTranslate(text: String, src: Lang, dst: Lang): Pair<String, Engine> {
+        if (OfflineTranslate.ready(src, dst)) {
+            return OfflineTranslate.translate(text, src, dst, mayDownload = false) to Engine.OFFLINE
+        }
+        return smart(text, src, dst)
+    }
+
+    /** "Dừng hình" in live mode: keep the frame as a photo shown with translations over it. */
+    fun freezeLive(bitmap: Bitmap) {
+        overlay = true
+        prefs.overlayMode = true
+        onPhoto(bitmap)
     }
 
     // ---------- list mode: pick a region ----------

@@ -13,6 +13,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import android.os.SystemClock
+import android.util.Size
+import com.google.mlkit.vision.common.InputImage
+import com.mondiro.mtransmobile.Ocr
+import com.mondiro.mtransmobile.OcrBlock
+import java.util.concurrent.Executors
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -148,7 +158,8 @@ private fun Viewfinder(vm: AppViewModel, openGallery: () -> Unit) {
         var shooting by remember { mutableStateOf(false) }
 
         if (granted) {
-            CameraPreview(capture)
+            CameraPreview(capture, vm)
+            if (vm.liveMode) LiveOverlay(vm)
         } else {
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("MTrans cần quyền camera để chụp chữ cần dịch.", color = C.Text, fontSize = 15.sp)
@@ -161,8 +172,31 @@ private fun Viewfinder(vm: AppViewModel, openGallery: () -> Unit) {
             }
         }
 
-        // Framing guide
-        if (granted) {
+        // Photo / Live switch
+        Segmented(
+            listOf("Chụp ảnh", "Trực tiếp"), if (vm.liveMode) 1 else 0, { vm.setLive(it == 1) },
+            Modifier.align(Alignment.TopCenter).padding(top = 12.dp).fillMaxWidth(0.7f),
+        )
+        if (vm.liveMode && granted) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 128.dp).clip(RoundedCornerShape(20.dp))
+                    .background(C.Chrome.copy(alpha = .88f)).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val src = vm.liveSource
+                Text(
+                    if (src == null) "Rà camera tới chữ cần dịch" else "${src.label} → ${Lang.defaultTarget(src).label}",
+                    color = C.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                )
+                if (vm.liveEngine != null) {
+                    Spacer(Modifier.width(8.dp))
+                    EngineChip(vm.liveEngine)
+                }
+            }
+        }
+
+        // Framing guide (photo mode)
+        if (granted && !vm.liveMode) {
             Box(
                 Modifier.fillMaxSize().padding(start = 26.dp, end = 26.dp, top = 70.dp, bottom = 150.dp)
                     .border(2.dp, Color.White.copy(alpha = .5f), RoundedCornerShape(14.dp)),
@@ -186,7 +220,8 @@ private fun Viewfinder(vm: AppViewModel, openGallery: () -> Unit) {
                                 val bmp = image.toBitmap()
                                 image.close()
                                 shooting = false
-                                vm.onPhoto(rotate(bmp, rot))
+                                val upright = rotate(bmp, rot)
+                                if (vm.liveMode) vm.freezeLive(upright) else vm.onPhoto(upright)
                             }
 
                             override fun onError(exception: ImageCaptureException) {
@@ -205,13 +240,15 @@ private fun Viewfinder(vm: AppViewModel, openGallery: () -> Unit) {
 }
 
 @Composable
-private fun CameraPreview(capture: ImageCapture) {
+private fun CameraPreview(capture: ImageCapture, vm: AppViewModel) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val live = vm.liveMode
     val view = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
-    DisposableEffect(owner) {
+    DisposableEffect(owner, live) {
         val future = ProcessCameraProvider.getInstance(ctx)
         var provider: ProcessCameraProvider? = null
+        val worker = Executors.newSingleThreadExecutor()
         future.addListener({
             try {
                 val p = future.get()
@@ -219,13 +256,101 @@ private fun CameraPreview(capture: ImageCapture) {
                 val preview = Preview.Builder().build()
                 preview.setSurfaceProvider(view.surfaceProvider)
                 p.unbindAll()
-                p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+                if (live) {
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .setResolutionSelector(
+                            ResolutionSelector.Builder().setResolutionStrategy(
+                                ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                            ).build()
+                        )
+                        .build()
+                    analysis.setAnalyzer(worker, LiveAnalyzer(vm))
+                    p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture, analysis)
+                } else {
+                    p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+                }
             } catch (_: Exception) {
             }
         }, ContextCompat.getMainExecutor(ctx))
-        onDispose { provider?.unbindAll() }
+        onDispose {
+            provider?.unbindAll()
+            worker.shutdown()
+        }
     }
     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+}
+
+/** Reads text from camera frames ~3 times per second and hands the blocks to the view model. */
+private class LiveAnalyzer(private val vm: AppViewModel) : ImageAnalysis.Analyzer {
+    private var last = 0L
+    private var busy = false
+
+    @androidx.annotation.OptIn(ExperimentalGetImage::class)
+    override fun analyze(proxy: ImageProxy) {
+        val now = SystemClock.elapsedRealtime()
+        val media = proxy.image
+        if (busy || now - last < 300 || media == null) {
+            proxy.close()
+            return
+        }
+        busy = true
+        last = now
+        val rot = proxy.imageInfo.rotationDegrees
+        val w = if (rot % 180 == 0) proxy.width else proxy.height
+        val h = if (rot % 180 == 0) proxy.height else proxy.width
+        Ocr.chinese.process(InputImage.fromMediaImage(media, rot))
+            .addOnSuccessListener { text ->
+                val cjk = text.text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+                val blocks = text.textBlocks.mapNotNull { blk ->
+                    val box = blk.boundingBox ?: return@mapNotNull null
+                    val t = blk.lines.joinToString(if (cjk) "" else " ") { it.text }.trim()
+                    if (t.isEmpty()) null else OcrBlock(t, box)
+                }
+                vm.onLiveFrame(blocks, w, h)
+            }
+            .addOnCompleteListener {
+                busy = false
+                proxy.close()
+            }
+    }
+}
+
+/** Translations drawn over the live preview at the place of the original text. */
+@Composable
+private fun LiveOverlay(vm: AppViewModel) {
+    val frame = vm.liveFrame
+    if (frame.width == 0) return
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val vw = constraints.maxWidth.toFloat()
+        val vh = constraints.maxHeight.toFloat()
+        // Same maths as PreviewView FILL_CENTER: scale to cover, centre, crop the rest.
+        val s = maxOf(vw / frame.width, vh / frame.height)
+        val dx = (vw - frame.width * s) / 2f
+        val dy = (vh - frame.height * s) / 2f
+        vm.liveBlocks.forEach { b ->
+            val tr = b.translated
+            val x = dx + b.box.left * s
+            val y = dy + b.box.top * s
+            val bw = with(density) { (b.box.width() * s).toDp() }
+            val bh = with(density) { (b.box.height() * s).toDp() }
+            val pos = Modifier.offset { IntOffset(x.toInt(), y.toInt()) }.size(bw, bh)
+            if (tr != null) {
+                val lines = (tr.length / 18 + 1).coerceAtMost(6)
+                val fs = with(density) { (b.box.height() * s / lines * 0.62f).toSp() }.value.coerceIn(9f, 26f)
+                Box(
+                    pos.clip(RoundedCornerShape(4.dp)).background(C.Cream.copy(alpha = .96f)).padding(horizontal = 4.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(tr, color = Color(0xFF1A1A1A), fontSize = fs.sp, lineHeight = (fs * 1.2f).sp, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                // Not translated yet: a light outline so the user sees the text was found.
+                Box(pos.border(1.5.dp, Color.White.copy(alpha = .7f), RoundedCornerShape(4.dp)))
+            }
+        }
+    }
 }
 
 @Composable

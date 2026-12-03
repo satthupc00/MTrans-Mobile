@@ -37,13 +37,17 @@ object OfflineTranslate {
             }
             missing.forEach { download(it) }
         }
-        val translator = Translation.getClient(
-            TranslatorOptions.Builder().setSourceLanguage(from.mlkit).setTargetLanguage(to.mlkit).build()
-        )
-        try {
-            return translator.translate(text).await()
-        } finally {
-            translator.close()
-        }
+        return translatorFor(from, to).translate(text).await()
     }
+
+    private val translators = mutableMapOf<Pair<Lang, Lang>, com.google.mlkit.nl.translate.Translator>()
+
+    /** Translators are kept open: live camera mode translates many short texts per second. */
+    @Synchronized
+    private fun translatorFor(from: Lang, to: Lang) = translators.getOrPut(from to to) {
+        Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(from.mlkit).setTargetLanguage(to.mlkit).build())
+    }
+
+    /** True when both packs are on the phone, so translating needs no network. */
+    suspend fun ready(from: Lang, to: Lang): Boolean = downloaded().let { from in it && to in it }
 }
