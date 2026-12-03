@@ -39,6 +39,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.layout
 import android.graphics.Rect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -177,15 +187,15 @@ private fun Viewfinder(vm: AppViewModel, openGallery: () -> Unit) {
             listOf("Chụp ảnh", "Trực tiếp"), if (vm.liveMode) 1 else 0, { vm.setLive(it == 1) },
             Modifier.align(Alignment.TopCenter).padding(top = 12.dp).fillMaxWidth(0.7f),
         )
+        CamLangBar(vm, Modifier.align(Alignment.TopCenter).padding(top = 64.dp))
         if (vm.liveMode && granted) {
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 128.dp).clip(RoundedCornerShape(20.dp))
                     .background(C.Chrome.copy(alpha = .88f)).padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val src = vm.liveSource
                 Text(
-                    if (src == null) "Rà camera tới chữ cần dịch" else "${src.label} → ${Lang.defaultTarget(src).label}",
+                    if (vm.liveBlocks.isEmpty()) "Rà camera tới chữ cần dịch" else "Bấm nút đỏ để dừng hình",
                     color = C.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 )
                 if (vm.liveEngine != null) {
@@ -198,7 +208,7 @@ private fun Viewfinder(vm: AppViewModel, openGallery: () -> Unit) {
         // Framing guide (photo mode)
         if (granted && !vm.liveMode) {
             Box(
-                Modifier.fillMaxSize().padding(start = 26.dp, end = 26.dp, top = 70.dp, bottom = 150.dp)
+                Modifier.fillMaxSize().padding(start = 26.dp, end = 26.dp, top = 112.dp, bottom = 150.dp)
                     .border(2.dp, Color.White.copy(alpha = .5f), RoundedCornerShape(14.dp)),
             )
         }
@@ -300,15 +310,7 @@ private class LiveAnalyzer(private val vm: AppViewModel) : ImageAnalysis.Analyze
         val w = if (rot % 180 == 0) proxy.width else proxy.height
         val h = if (rot % 180 == 0) proxy.height else proxy.width
         Ocr.chinese.process(InputImage.fromMediaImage(media, rot))
-            .addOnSuccessListener { text ->
-                val cjk = text.text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
-                val blocks = text.textBlocks.mapNotNull { blk ->
-                    val box = blk.boundingBox ?: return@mapNotNull null
-                    val t = blk.lines.joinToString(if (cjk) "" else " ") { it.text }.trim()
-                    if (t.isEmpty()) null else OcrBlock(t, box)
-                }
-                vm.onLiveFrame(blocks, w, h)
-            }
+            .addOnSuccessListener { text -> vm.onLiveFrame(Ocr.blocksOf(text), w, h) }
             .addOnCompleteListener {
                 busy = false
                 proxy.close()
@@ -321,7 +323,6 @@ private class LiveAnalyzer(private val vm: AppViewModel) : ImageAnalysis.Analyze
 private fun LiveOverlay(vm: AppViewModel) {
     val frame = vm.liveFrame
     if (frame.width == 0) return
-    val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val vw = constraints.maxWidth.toFloat()
         val vh = constraints.maxHeight.toFloat()
@@ -330,24 +331,97 @@ private fun LiveOverlay(vm: AppViewModel) {
         val dx = (vw - frame.width * s) / 2f
         val dy = (vh - frame.height * s) / 2f
         vm.liveBlocks.forEach { b ->
-            val tr = b.translated
-            val x = dx + b.box.left * s
-            val y = dy + b.box.top * s
-            val bw = with(density) { (b.box.width() * s).toDp() }
-            val bh = with(density) { (b.box.height() * s).toDp() }
-            val pos = Modifier.offset { IntOffset(x.toInt(), y.toInt()) }.size(bw, bh)
-            if (tr != null) {
-                val lines = (tr.length / 18 + 1).coerceAtMost(6)
-                val fs = with(density) { (b.box.height() * s / lines * 0.62f).toSp() }.value.coerceIn(9f, 26f)
-                Box(
-                    pos.clip(RoundedCornerShape(4.dp)).background(C.Cream.copy(alpha = .96f)).padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Text(tr, color = Color(0xFF1A1A1A), fontSize = fs.sp, lineHeight = (fs * 1.2f).sp, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
+            key(b.id) {
+                // Glide to the new place between frames instead of jumping.
+                val spec = tween<Float>(260, easing = LinearOutSlowInEasing)
+                val l by animateFloatAsState(dx + b.box.left * s, spec, label = "l")
+                val t by animateFloatAsState(dy + b.box.top * s, spec, label = "t")
+                val r by animateFloatAsState(dx + b.box.right * s, spec, label = "r")
+                val bt by animateFloatAsState(dy + b.box.bottom * s, spec, label = "b")
+                val tr = b.translated
+                if (tr != null) {
+                    TranslationLabel(tr, l, t, r, bt, b.lines, b.vertical, vw)
+                } else {
+                    val d = LocalDensity.current
+                    Box(
+                        Modifier.offset { IntOffset(l.toInt(), t.toInt()) }
+                            .size(with(d) { (r - l).coerceAtLeast(1f).toDp() }, with(d) { (bt - t).coerceAtLeast(1f).toDp() })
+                            .border(1.5.dp, Color.White.copy(alpha = .6f), RoundedCornerShape(4.dp)),
+                    )
                 }
-            } else {
-                // Not translated yet: a light outline so the user sees the text was found.
-                Box(pos.border(1.5.dp, Color.White.copy(alpha = .7f), RoundedCornerShape(4.dp)))
+            }
+        }
+    }
+}
+
+/** A translation label over the original text (pixel coordinates of its box).
+ *  It grows sideways to fit the words, centred on the original, instead of being
+ *  squeezed into the original box (vertical Chinese text is only one character wide). */
+@Composable
+fun TranslationLabel(text: String, left: Float, top: Float, right: Float, bottom: Float, lines: Int, vertical: Boolean, viewWidth: Float) {
+    val d = LocalDensity.current
+    val w = (right - left).coerceAtLeast(1f)
+    val h = (bottom - top).coerceAtLeast(1f)
+    // Font from the height of one original line (or the width of a vertical column).
+    val linePx = if (vertical) w else h / lines.coerceAtLeast(1)
+    val fs = with(d) { (linePx * 0.6f).toSp() }.value.coerceIn(11f, 22f)
+    val minW = if (vertical) 0f else w
+    val maxW = (viewWidth * 0.78f).coerceAtLeast(minW)
+    val cx = (left + right) / 2f
+    val cy = if (vertical) (top + bottom) / 2f else -1f
+    Box(
+        Modifier.fillMaxSize().layout { m, c ->
+            val p = m.measure(c.copy(minWidth = 0, minHeight = 0))
+            layout(c.maxWidth, c.maxHeight) {
+                val x = (cx - p.width / 2f).toInt().coerceIn(0, (c.maxWidth - p.width).coerceAtLeast(0))
+                val y = if (cy >= 0) (cy - p.height / 2f).toInt() else top.toInt()
+                p.place(x, y.coerceIn(0, (c.maxHeight - p.height).coerceAtLeast(0)))
+            }
+        },
+    ) {
+        Box(
+            Modifier.widthIn(min = with(d) { minW.toDp() }, max = with(d) { maxW.toDp() })
+                .shadow(2.dp, RoundedCornerShape(4.dp))
+                .clip(RoundedCornerShape(4.dp)).background(C.Cream.copy(alpha = .97f))
+                .padding(horizontal = 5.dp, vertical = 2.dp),
+        ) {
+            Text(text, color = Color(0xFF1A1A1A), fontSize = fs.sp, lineHeight = (fs * 1.22f).sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** "Dịch từ [Tự nhận diện ▾] → [Tiếng Việt ▾]" for the camera. */
+@Composable
+private fun CamLangBar(vm: AppViewModel, modifier: Modifier) {
+    Row(
+        modifier.clip(RoundedCornerShape(20.dp)).background(C.Chrome.copy(alpha = .9f))
+            .border(1.dp, C.Line, RoundedCornerShape(20.dp)).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LangPill(vm.camFrom?.label ?: "Tự nhận diện", listOf<Lang?>(null) + Lang.entries, { it?.label ?: "Tự nhận diện" }, vm::pickCamFrom)
+        Text("→", color = C.Muted, fontSize = 14.sp)
+        LangPill(vm.camTo.label, Lang.entries.filter { it != vm.camFrom }, { it.label }, vm::pickCamTo)
+    }
+}
+
+@Composable
+private fun <T> LangPill(label: String, options: List<T>, name: (T) -> String, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.clip(RoundedCornerShape(16.dp)).clickable { open = true }.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Icon(Icons.Filled.KeyboardArrowDown, null, tint = C.Muted, modifier = Modifier.size(16.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Color(0xFF2B2E35)) {
+            options.forEach { o ->
+                DropdownMenuItem(
+                    text = { Text(name(o), color = if (name(o) == label) Color.White else C.Text, fontWeight = if (name(o) == label) FontWeight.SemiBold else FontWeight.Normal) },
+                    onClick = { open = false; onPick(o) },
+                    modifier = if (name(o) == label) Modifier.background(C.SelectedBg) else Modifier,
+                )
             }
         }
     }
@@ -429,14 +503,7 @@ private fun PhotoView(vm: AppViewModel, photo: Bitmap, showToggle: Boolean) {
             if (overlay && !peek) {
                 val tr = item.translated
                 if (tr != null) {
-                    val lines = (tr.length / 18 + 1).coerceAtMost(6)
-                    val fs = with(density) { (box.height() * s / lines * 0.62f).toSp() }.value.coerceIn(9f, 26f)
-                    Box(
-                        pos.clip(RoundedCornerShape(4.dp)).background(C.Cream).padding(horizontal = 4.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        Text(tr, color = Color(0xFF1A1A1A), fontSize = fs.sp, lineHeight = (fs * 1.2f).sp, fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis)
-                    }
+                    TranslationLabel(tr, x, y, x + box.width() * s, y + box.height() * s, item.lines, item.vertical, w)
                 }
             } else if (!overlay) {
                 val on = i in vm.picked || (vm.showAll && i == vm.selected)

@@ -39,6 +39,15 @@ class Prefs(context: Context) {
         get() = plain.getBoolean("overlay", false)
         set(v) = plain.edit().putBoolean("overlay", v).apply()
 
+    /** Camera source language; null = detect automatically. */
+    var camFrom: Lang?
+        get() = Lang.of(plain.getString("camFrom", null))
+        set(v) = plain.edit().putString("camFrom", v?.code).apply()
+
+    var camTo: Lang
+        get() = Lang.of(plain.getString("camTo", null)) ?: Lang.VI
+        set(v) = plain.edit().putString("camTo", v.code).apply()
+
     var liveMode: Boolean
         get() = plain.getBoolean("live", false)
         set(v) = plain.edit().putBoolean("live", v).apply()

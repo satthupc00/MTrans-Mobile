@@ -25,10 +25,27 @@ enum class Engine(val label: String) { GOOGLE("Google"), OFFLINE("Offline"), CLA
 
 enum class PackState { READY, DOWNLOADING, MISSING }
 
-/** A text block seen in the live camera frame (frame coordinates, already rotated upright). */
-data class LiveBlock(val box: Rect, val text: String, val translated: String?)
+/** A piece of text tracked across live camera frames (frame coordinates, upright).
+ *  The box is smoothed between frames so labels glide instead of jumping. */
+data class LiveBlock(
+    val id: Long,
+    val box: android.graphics.RectF,
+    val text: String,
+    val key: String,
+    val translated: String?,
+    val lines: Int,
+    val vertical: Boolean,
+    val seenAt: Long,
+)
 
-data class CamItem(val original: String, val box: Rect?, val translated: String? = null, val failed: Boolean = false)
+data class CamItem(
+    val original: String,
+    val box: Rect?,
+    val translated: String? = null,
+    val failed: Boolean = false,
+    val lines: Int = 1,
+    val vertical: Boolean = false,
+)
 
 /** All app state lives here so folding/unfolding the phone keeps it. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -64,6 +81,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var items by mutableStateOf<List<CamItem>>(emptyList())
         private set
     var detected by mutableStateOf<Lang?>(null)
+        private set
+    /** Camera languages chosen by the user (null source = detect automatically). */
+    var camFrom by mutableStateOf(prefs.camFrom)
+        private set
+    var camTo by mutableStateOf(prefs.camTo.let { if (it == prefs.camFrom) Lang.defaultTarget(it) else it })
         private set
     var camTarget by mutableStateOf(Lang.VI)
         private set
@@ -109,8 +131,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 600
     }
     private val liveInFlight = mutableSetOf<String>()
-    /** A block's text must be read the same in 2 frames in a row before it is translated (OCR jitters). */
-    private var lastFrameTexts = emptySet<String>()
+    private val liveSeen = mutableMapOf<String, Int>()
+    private var nextLiveId = 1L
     private val liveGate = Semaphore(3)
 
     // ---------- settings ----------
@@ -310,13 +332,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         camBusy = true
         try {
             val r = Ocr.read(p)
-            if (r.blocks.isEmpty()) {
-                camError = "Không thấy chữ trong ảnh. Thử \"Dịch với Claude\" nếu chữ khó đọc."
+            val from = camFrom
+            val blocks = if (from == null) r.blocks else r.blocks.filter { it.lang == from }
+            if (blocks.isEmpty()) {
+                camError = if (from != null && r.blocks.isNotEmpty()) "Không thấy chữ ${from.label} trong ảnh"
+                else "Không thấy chữ trong ảnh. Thử \"Dịch với Claude\" nếu chữ khó đọc."
                 return
             }
-            detected = r.lang
-            camTarget = Lang.defaultTarget(r.lang)
-            items = r.blocks.map { CamItem(it.text, it.box) }
+            val src = from ?: r.lang
+            detected = src
+            camTarget = targetFor(src)
+            items = blocks.map { CamItem(it.text, it.box, lines = it.lines, vertical = it.vertical) }
         } catch (e: Exception) {
             camError = e.message ?: "Không đọc được ảnh"
             return
@@ -362,6 +388,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         camBusy = false
     }
 
+    // ---------- camera languages ----------
+
+    private fun targetFor(src: Lang) = if (camTo != src) camTo else Lang.defaultTarget(src)
+
+    fun pickCamFrom(l: Lang?) {
+        camFrom = l
+        prefs.camFrom = l
+        if (l != null && camTo == l) {
+            camTo = Lang.defaultTarget(l)
+            prefs.camTo = camTo
+        }
+        liveBlocks = emptyList()
+        liveSeen.clear()
+        photo?.let { onPhoto(it) }
+    }
+
+    fun pickCamTo(l: Lang) {
+        if (l == camFrom) return
+        camTo = l
+        prefs.camTo = l
+        liveBlocks = emptyList()
+        liveSeen.clear()
+        val d = detected
+        if (photo != null && d != null) pickCamTarget(targetFor(d))
+    }
+
     // ---------- live camera ----------
 
     fun setLive(on: Boolean) {
@@ -370,39 +422,91 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!on) liveBlocks = emptyList()
     }
 
-    private fun liveKey(text: String) = text.trim().lowercase().replace(Regex("\\s+"), " ")
+    private fun normKey(text: String) = text.trim().lowercase().replace(Regex("\\s+"), " ")
 
-    /** Called for every analysed camera frame with the blocks found in it. */
-    fun onLiveFrame(blocks: List<OcrBlock>, width: Int, height: Int) {
-        liveFrame = android.util.Size(width, height)
-        val keys = blocks.map { liveKey(it.text) }
-        liveBlocks = blocks.mapIndexed { i, b -> LiveBlock(b.box, b.text, synchronized(liveCache) { liveCache[keys[i]] }) }
-        if (blocks.isNotEmpty()) liveSource = Ocr.quickLang(blocks.joinToString(" ") { it.text })
-        val stable = keys.toSet().intersect(lastFrameTexts)
-        lastFrameTexts = keys.toSet()
-        blocks.forEachIndexed { i, b ->
-            val k = keys[i]
-            if (k !in stable || k.length < 2) return@forEachIndexed
-            if (synchronized(liveCache) { liveCache.containsKey(k) }) return@forEachIndexed
-            if (!liveInFlight.add(k)) return@forEachIndexed
-            viewModelScope.launch {
-                try {
-                    liveGate.withPermit {
-                        val src = Ocr.quickLang(b.text)
-                        val dst = Lang.defaultTarget(src)
-                        val (t, e) = liveTranslate(b.text, src, dst)
-                        synchronized(liveCache) { liveCache[k] = t }
-                        liveEngine = e
-                        // Show it right away on the current frame too.
-                        liveBlocks = liveBlocks.map { lb -> if (liveKey(lb.text) == k) lb.copy(translated = t) else lb }
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // try again when the text is seen again
-                } finally {
-                    liveInFlight.remove(k)
+    private fun iou(a: android.graphics.RectF, b: android.graphics.RectF): Float {
+        val i = android.graphics.RectF()
+        if (!i.setIntersect(a, b)) return 0f
+        val inter = i.width() * i.height()
+        return inter / (a.width() * a.height() + b.width() * b.height() - inter)
+    }
+
+    private fun lerp(a: android.graphics.RectF, b: android.graphics.RectF, t: Float) = android.graphics.RectF(
+        a.left + (b.left - a.left) * t, a.top + (b.top - a.top) * t,
+        a.right + (b.right - a.right) * t, a.bottom + (b.bottom - a.bottom) * t,
+    )
+
+    /** Called for every analysed camera frame with the pieces of text found in it. */
+    fun onLiveFrame(found: List<OcrBlock>, width: Int, height: Int) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (liveFrame.width != width || liveFrame.height != height) {
+            liveFrame = android.util.Size(width, height)
+            liveBlocks = emptyList()
+        }
+        val from = camFrom
+        // Only the language the user asked for (e.g. Chinese → Vietnamese skips English lines).
+        val blocks = if (from == null) found else found.filter { it.lang == from }
+        if (blocks.isNotEmpty()) liveSource = from ?: blocks.groupingBy { it.lang }.eachCount().maxByOrNull { it.value }?.key
+
+        // Match each piece to a tracked one (same text, or overlapping place) and glide it there.
+        val old = liveBlocks.toMutableList()
+        val next = mutableListOf<LiveBlock>()
+        for (b in blocks) {
+            val src = from ?: b.lang
+            val key = "${targetFor(src).code}|${normKey(b.text)}"
+            val box = android.graphics.RectF(b.box)
+            var best = -1
+            var bestScore = 0f
+            old.forEachIndexed { i, t ->
+                val score = if (t.key == key) 1f + iou(t.box, box) else iou(t.box, box)
+                if (score > bestScore) { bestScore = score; best = i }
+            }
+            val cached = synchronized(liveCache) { liveCache[key] }
+            if (best >= 0 && bestScore > 0.3f) {
+                val t = old.removeAt(best)
+                next += t.copy(
+                    box = lerp(t.box, box, 0.45f),
+                    text = b.text,
+                    key = key,
+                    // Keep the previous translation while a slightly different reading is translated.
+                    translated = cached ?: t.translated,
+                    lines = b.lines,
+                    vertical = b.vertical,
+                    seenAt = now,
+                )
+            } else {
+                next += LiveBlock(nextLiveId++, box, b.text, key, cached, b.lines, b.vertical, now)
+            }
+            // Translate a reading once it has been seen twice (OCR jitters between frames).
+            if (cached == null) {
+                val n = (liveSeen[key] ?: 0) + 1
+                liveSeen[key] = n
+                if (n >= 2) requestLive(key, b.text, src)
+            }
+        }
+        // Text missed for a moment stays a little while instead of flickering.
+        next += old.filter { now - it.seenAt < 700 }
+        liveBlocks = next
+        if (liveSeen.size > 2000) liveSeen.clear()
+    }
+
+    private fun requestLive(key: String, text: String, src: Lang) {
+        if (normKey(text).length < 1 || !liveInFlight.add(key)) return
+        viewModelScope.launch {
+            try {
+                liveGate.withPermit {
+                    val (t, e) = liveTranslate(text, src, targetFor(src))
+                    synchronized(liveCache) { liveCache[key] = t }
+                    liveEngine = e
+                    liveBlocks = liveBlocks.map { lb -> if (lb.key == key) lb.copy(translated = t) else lb }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // try again when the text is seen again
+                liveSeen.remove(key)
+            } finally {
+                liveInFlight.remove(key)
             }
         }
     }

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -11,7 +12,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.tasks.await
 
-data class OcrBlock(val text: String, val box: Rect)
+/** A piece of text in one language. [lines] helps size the translation; [vertical] = written top to bottom. */
+data class OcrBlock(
+    val text: String,
+    val box: Rect,
+    val lang: Lang = Lang.EN,
+    val lines: Int = 1,
+    val vertical: Boolean = false,
+)
 
 data class OcrResult(val blocks: List<OcrBlock>, val lang: Lang)
 
@@ -38,11 +46,7 @@ object Ocr {
         // The Chinese model also reads Latin letters, but the Latin model is better at accents.
         val useChinese = cjkRatio(zh.text) > 0.2f
         val src = if (useChinese) zh else la
-        val blocks = src.textBlocks.mapNotNull { blk ->
-            val box = blk.boundingBox ?: return@mapNotNull null
-            val text = blk.lines.joinToString(if (useChinese) "" else " ") { it.text }.trim()
-            if (text.isEmpty()) null else OcrBlock(text, box)
-        }
+        val blocks = blocksOf(src)
         val all = blocks.joinToString("\n") { it.text }
         val lang = when {
             useChinese -> Lang.ZH
@@ -63,6 +67,37 @@ object Ocr {
         cjkRatio(text) > 0.2f -> Lang.ZH
         VI_CHARS.containsMatchIn(text) -> Lang.VI
         else -> Lang.EN
+    }
+
+    /** Split recognised text into pieces of a single language: a block that mixes Chinese and
+     *  English lines (bilingual signs) becomes one piece per run of same-language lines. */
+    fun blocksOf(text: Text): List<OcrBlock> {
+        val out = mutableListOf<OcrBlock>()
+        for (blk in text.textBlocks) {
+            var run = mutableListOf<Text.Line>()
+            var runLang: Lang? = null
+            fun flush() {
+                val lang = runLang ?: return
+                val boxes = run.mapNotNull { it.boundingBox }
+                if (boxes.isEmpty()) return
+                val box = Rect(boxes[0]).apply { boxes.drop(1).forEach { union(it) } }
+                val joined = run.joinToString(if (lang == Lang.ZH) "" else " ") { it.text }.trim()
+                // Chinese written top to bottom: a tall, narrow piece.
+                val vertical = lang == Lang.ZH && box.height() > box.width() * 1.8f
+                if (joined.isNotEmpty()) out += OcrBlock(joined, box, lang, run.size, vertical)
+            }
+            for (line in blk.lines) {
+                val l = quickLang(line.text)
+                if (runLang != null && l != runLang) {
+                    flush()
+                    run = mutableListOf()
+                }
+                runLang = l
+                run += line
+            }
+            flush()
+        }
+        return out
     }
 
     suspend fun detect(text: String): Lang? {

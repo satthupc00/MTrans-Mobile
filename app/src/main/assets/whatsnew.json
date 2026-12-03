@@ -1,13 +1,16 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "date": "2026-12-03",
   "new": [
-    "Chế độ Trực tiếp: rà camera tới chữ, bản dịch hiện đè lên đúng chỗ chữ gốc ngay trên khung ngắm",
-    "Bấm nút đỏ khi đang Trực tiếp để dừng hình, xem kỹ và dùng nút \"Dịch với Claude\""
+    "Chọn ngôn ngữ ngay trên màn hình camera: Dịch từ (Tự nhận diện / Trung / Anh / Việt) → Dịch sang"
   ],
   "improved": [
-    "Đã tải gói offline thì chế độ Trực tiếp dịch ngay trên máy, nhanh và không tốn mạng",
-    "Chữ đã dịch được nhớ lại, rà qua rà lại không phải dịch lại"
+    "Chế độ Trực tiếp: chữ dịch trượt mượt theo camera, không còn giật nhảy và nháy tắt",
+    "Ô chữ dịch tự giãn cho vừa chữ, không bị cắt \"…\" hay xuống dòng từng ký tự",
+    "Biển song ngữ được tách từng dòng theo ngôn ngữ"
   ],
-  "fixed": []
+  "fixed": [
+    "Chọn Tiếng Trung thì không dịch các dòng tiếng Anh nữa",
+    "Chữ Trung viết dọc không còn bị cắt thành từng ký tự"
+  ]
 }
