@@ -10,6 +10,6 @@ App dịch Tiếng Việt / Tiếng Anh / Tiếng Trung cho Android, tối ưu S
 
 **Cài đặt:** tải file `.apk` ở mục [Releases](https://github.com/satthupc00/MTrans-Mobile/releases/latest) về điện thoại rồi mở để cài.
 
-Phát hành bản mới: tăng `versionCode` + `versionName` trong `app/build.gradle.kts`, cập nhật `app/src/main/assets/whatsnew.json`, push. GitHub Actions tự build APK (ký bằng keystore trong Secrets `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD`) và tạo Release.
+Phát hành bản mới: tăng `versionCode` + `versionName` trong `app/build.gradle.kts`, ghi thay đổi vào `release-notes.json` (chỉ dùng cho mô tả GitHub Release, không hiện trong app), push. GitHub Actions tự build APK (ký bằng keystore trong Secrets `KEYSTORE_BASE64` / `KEYSTORE_PASSWORD`) và tạo Release.
 
 Created by Mondiro

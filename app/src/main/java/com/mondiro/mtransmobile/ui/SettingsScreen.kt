@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -62,7 +62,6 @@ import com.mondiro.mtransmobile.Prefs
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
-    var showWhatsNew by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.refreshPacks() }
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -104,10 +103,10 @@ fun SettingsScreen(vm: AppViewModel) {
                 Spacer(Modifier.size(8.dp))
                 if (vm.update?.hasUpdate == false) LatestBadge()
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = { showWhatsNew = true }, shape = RoundedCornerShape(9.dp)) {
-                    Icon(Icons.Filled.AutoAwesome, null, tint = C.Text, modifier = Modifier.size(15.dp))
+                OutlinedButton(onClick = { vm.checkUpdate(manual = true) }, enabled = !vm.checking, shape = RoundedCornerShape(9.dp)) {
+                    Icon(Icons.Filled.Refresh, null, tint = C.Text, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text("What's new", color = C.Text, fontSize = 13.sp)
+                    Text(if (vm.checking) "Đang kiểm tra…" else "Kiểm tra cập nhật", color = C.Text, fontSize = 13.sp)
                 }
             }
             val u = vm.update
@@ -128,7 +127,6 @@ fun SettingsScreen(vm: AppViewModel) {
         }
         Credit(Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 6.dp))
     }
-    if (showWhatsNew) WhatsNewDialog(ctx) { showWhatsNew = false }
 }
 
 @Composable

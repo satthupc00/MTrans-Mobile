@@ -199,38 +199,3 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
         }
     }
 }
-
-/** What's new dialog, read from the bundled whatsnew.json. */
-@Composable
-fun WhatsNewDialog(context: Context, onClose: () -> Unit) {
-    val data = remember {
-        try {
-            JSONObject(context.assets.open("whatsnew.json").bufferedReader().use { it.readText() })
-        } catch (e: Exception) {
-            null
-        }
-    }
-    AlertDialog(
-        onDismissRequest = onClose,
-        confirmButton = { TextButton(onClick = onClose) { Text("Đóng", color = C.Red) } },
-        title = {
-            Column {
-                Text("What's new", fontWeight = FontWeight.Bold)
-                val d = data?.optString("date").orEmpty().split("-").reversed().joinToString("/")
-                Text("v${data?.optString("version")}  ·  $d", fontSize = 12.sp, color = C.Muted)
-            }
-        },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                listOf("new" to "Mới", "improved" to "Cải thiện", "fixed" to "Sửa lỗi").forEach { (k, title) ->
-                    val arr = data?.optJSONArray(k)
-                    if (arr != null && arr.length() > 0) {
-                        Text(title.uppercase(), color = C.Red, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
-                        for (i in 0 until arr.length()) Text("•  " + arr.getString(i), color = C.Text, fontSize = 14.sp, modifier = Modifier.padding(vertical = 2.dp))
-                    }
-                }
-            }
-        },
-        containerColor = C.Chrome,
-    )
-}

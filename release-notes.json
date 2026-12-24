@@ -1,0 +1,12 @@
+{
+  "version": "1.1.2",
+  "date": "2026-12-24",
+  "new": [
+    "Nút \"Kiểm tra cập nhật\" trong mục Phiên bản của Cài đặt"
+  ],
+  "improved": [
+    "Không tự hiện thông báo bản mới nữa: bấm kiểm tra cập nhật khi muốn xem",
+    "Bỏ nút What's new trong Cài đặt cho gọn"
+  ],
+  "fixed": []
+}

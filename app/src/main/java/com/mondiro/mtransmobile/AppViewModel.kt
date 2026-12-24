@@ -162,10 +162,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         watchNetwork()
         refreshPacks()
-        viewModelScope.launch {
-            delay(1500)
-            checkUpdate(manual = false)
-        }
+        // No automatic update check: the user finds out by pressing the update button.
     }
 
     private fun watchNetwork() {
