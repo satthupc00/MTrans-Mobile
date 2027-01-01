@@ -12,7 +12,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="MTrans Mobile"
+        android:label="M Trans Mobile"
         android:supportsRtl="true"
         android:theme="@style/Theme.MTrans">
 

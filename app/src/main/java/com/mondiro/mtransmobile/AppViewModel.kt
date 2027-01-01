@@ -718,7 +718,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val started = Updater.install(context, url) { p ->
                     viewModelScope.launch { downloadProgress = p }
                 }
-                updateMsg = if (started) null else "Cho phép MTrans cài ứng dụng, rồi bấm Cập nhật lại"
+                updateMsg = if (started) null else "Cho phép M Trans cài ứng dụng, rồi bấm Cập nhật lại"
             } catch (e: Exception) {
                 updateMsg = e.message ?: "Tải bản mới lỗi, thử lại"
             } finally {

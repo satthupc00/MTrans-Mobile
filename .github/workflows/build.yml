@@ -63,7 +63,7 @@ jobs:
               .map(([k,t]) => '### ' + t + '\n' + w[k].map(x => '- ' + x).join('\n'));
             require('fs').writeFileSync('notes.md', parts.join('\n\n') +
               '\n\n---\nTải file **MTrans-Mobile-' + w.version + '.apk** bên dưới về điện thoại để cài. ' +
-              'Nếu đã cài, MTrans Mobile sẽ tự báo khi có bản mới.\n\n_Created by Mondiro_');
+              'Nếu đã cài, bấm Kiểm tra cập nhật trong Cài đặt của app.\n\n_Created by Mondiro_');
           "
 
       - uses: actions/upload-artifact@v4
@@ -78,4 +78,4 @@ jobs:
         run: |
           V=${{ steps.meta.outputs.version }}
           gh release create "v$V" "MTrans-Mobile-$V.apk" --repo "$GITHUB_REPOSITORY" \
-            --title "MTrans Mobile v$V" --notes-file notes.md --target "$GITHUB_SHA"
+            --title "M Trans Mobile v$V" --notes-file notes.md --target "$GITHUB_SHA"

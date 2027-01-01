@@ -128,7 +128,7 @@ fun CameraScreen(vm: AppViewModel, wide: Boolean) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 if (photo == null) {
                     Text(
-                        "Chụp ảnh có chữ (biển hiệu, menu, sách…) hoặc chọn ảnh có sẵn.\nMTrans tự nhận ra Tiếng Anh / Tiếng Trung và dịch sang Tiếng Việt.",
+                        "Chụp ảnh có chữ (biển hiệu, menu, sách…) hoặc chọn ảnh có sẵn.\nM Trans tự nhận ra Tiếng Anh / Tiếng Trung và dịch sang Tiếng Việt.",
                         color = C.Muted, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center).padding(24.dp),
                     )
                 } else ResultList(vm, Modifier.fillMaxSize().padding(top = 4.dp, start = 16.dp, end = 16.dp))
@@ -172,7 +172,7 @@ private fun Viewfinder(vm: AppViewModel, openGallery: () -> Unit) {
             if (vm.liveMode) LiveOverlay(vm)
         } else {
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("MTrans cần quyền camera để chụp chữ cần dịch.", color = C.Text, fontSize = 15.sp)
+                Text("M Trans cần quyền camera để chụp chữ cần dịch.", color = C.Text, fontSize = 15.sp)
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = { ask.launch(Manifest.permission.CAMERA) },

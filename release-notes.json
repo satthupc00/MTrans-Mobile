@@ -1,12 +1,9 @@
 {
-  "version": "1.1.2",
-  "date": "2026-12-24",
-  "new": [
-    "Nút \"Kiểm tra cập nhật\" trong mục Phiên bản của Cài đặt"
-  ],
+  "version": "1.1.3",
+  "date": "2027-01-01",
+  "new": [],
   "improved": [
-    "Không tự hiện thông báo bản mới nữa: bấm kiểm tra cập nhật khi muốn xem",
-    "Bỏ nút What's new trong Cài đặt cho gọn"
+    "Đổi tên app thành M Trans Mobile, dữ liệu và cài đặt cũ giữ nguyên"
   ],
   "fixed": []
 }

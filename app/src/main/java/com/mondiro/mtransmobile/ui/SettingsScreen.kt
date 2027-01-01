@@ -73,7 +73,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 PackRow(vm, l)
                 if (i < Lang.entries.size - 1) HorizontalDivider(color = C.Line)
             }
-            Hint("Mỗi gói khoảng 30 MB, tải 1 lần. Có mạng thì MTrans vẫn dùng Google cho bản dịch tốt hơn; mất mạng thì tự dịch offline.")
+            Hint("Mỗi gói khoảng 30 MB, tải 1 lần. Có mạng thì M Trans vẫn dùng Google cho bản dịch tốt hơn; mất mạng thì tự dịch offline.")
             Spacer(Modifier.height(20.dp))
 
             Label("Claude API key")
@@ -206,7 +206,7 @@ private fun KeyField(vm: AppViewModel) {
     when {
         st != null -> Hint(st.second, if (st.first) C.Green else C.Red)
         vm.hasKey -> Hint("✓ Đã có API key, nút Dịch với Claude đã sẵn sàng", C.Green)
-        else -> Hint("Không nhập key thì MTrans dịch bằng Google (và offline khi mất mạng). Lấy key ở console.anthropic.com → API Keys.")
+        else -> Hint("Không nhập key thì M Trans dịch bằng Google (và offline khi mất mạng). Lấy key ở console.anthropic.com → API Keys.")
     }
     if (vm.hasKey) {
         Text(
